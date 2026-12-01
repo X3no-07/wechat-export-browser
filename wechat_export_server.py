@@ -312,14 +312,15 @@ button.sec{background:#576b95} button:disabled{opacity:.5}
 <div class="card"><div>密码已验证。本页只读已解密的库，不碰密钥文件。选好人/群，先预览，确认后再导出发送。</div>
 <div class="warn">发送 = 在本机生成 JSON + 写 send_request.json，等接收方经 Tailscale 来取；图片/视频/文件正文目前是 [图片]/[视频] 占位 + 标题，不含原文件字节。</div></div>
 <div class="card"><b>自动导出列表</b>（每小时自动导新增，改完立即生效，下次定时跑就按新名单）<div id="autoList" style="margin-top:8px">加载中…</div></div>
-<div class="card"><b>发送历史</b>（每个聊天已经发了从哪天到哪天）<div id="histList" style="margin-top:8px">加载中…</div></div>
-<div class="card">
-<input type="search" id="q" placeholder="搜名字 / 备注 / 群名…">
+<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><span><b>发送历史</b>（每个聊天已经发了从哪天到哪天）</span><button id="btnHistFold" style="padding:4px 10px;font-size:13px;margin:0;background:#f0f0f0;color:#333">展开</button></div><div id="histList" style="margin-top:8px;display:none">加载中…</div></div>
+<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><b>会话列表</b><button id="btnListFold" style="padding:4px 10px;font-size:13px;margin:0;background:#f0f0f0;color:#333">收起</button></div>
+<div id="listWrap">
+<input type="search" id="q" placeholder="搜名字 / 备注 / 群名…" style="margin-top:8px">
 <div style="margin:10px 0"><label><input type="radio" name="mode" value="new" checked> 新增（上次导完之后的新消息）</label>
 <label style="margin-left:12px"><input type="radio" name="mode" value="all"> 全部</label></div>
 <div style="color:#666;font-size:13px">📌 置顶：微信里的置顶这个库里没有标记，点每行右边的“📌 置顶”就能让它排在最前面。列表现在全部显示（原来只显示前 200 个，排后面的根本看不到）。</div>
 <div id="list">加载中…</div>
-</div>
+</div></div>
 <div class="card"><button id="btnPrev">预览选中</button><button id="btnExp" class="sec">导出选中 JSON</button><button id="btnSend">发送</button>
 <div id="status" style="margin-top:10px;color:#333"></div><div id="preview"></div></div>
 <script>
@@ -337,6 +338,8 @@ function render(k){ const el=document.getElementById('list'); k=(k||'').toLowerC
  el.innerHTML=f.map(s=>{ const inAuto=autoSet.has(s.username); const inPin=pinSet.has(s.username); return `<div class="row"><label style="flex:1;display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="pick" value="${s.username}"><span class="nm">${inPin?'📌 ':''}${s.name} ${s.is_group?'(群)':''}</span><span class="meta">${s.last_time||''}</span></label><button style="padding:4px 10px;font-size:13px;margin:0;background:${inPin?'#fff3cd;color:#856404':'#f0f0f0;color:#333'}" data-pin="${s.username}">${inPin?'📌 已置顶':'📌 置顶'}</button><button style="padding:4px 10px;font-size:13px;margin:0;background:${inAuto?'#e0e0e0;color:#333':'#07c160'}" data-auto="${s.username}">${inAuto?'✓ 自动':'＋ 自动'}</button></div>`; }).join('')||'没找到';
  el.querySelectorAll('[data-auto]').forEach(b=>b.onclick=async()=>{ await toggleAuto(b.getAttribute('data-auto')); });
  el.querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{ await togglePin(b.getAttribute('data-pin')); }); }
+document.getElementById('btnHistFold').onclick=()=>{ const el=document.getElementById('histList'); const btn=document.getElementById('btnHistFold'); const hidden=el.style.display==='none'; el.style.display=hidden?'block':'none'; btn.textContent=hidden?'收起':'展开'; };
+document.getElementById('btnListFold').onclick=()=>{ const el=document.getElementById('listWrap'); const btn=document.getElementById('btnListFold'); const hidden=el.style.display==='none'; el.style.display=hidden?'block':'none'; btn.textContent=hidden?'收起':'展开'; };
 document.getElementById('q').addEventListener('input',e=>render(e.target.value));
 function picks(){return [...document.querySelectorAll('.pick:checked')].map(x=>x.value);}
 function mode(){return document.querySelector('input[name=mode]:checked').value;}
