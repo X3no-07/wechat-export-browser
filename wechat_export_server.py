@@ -98,6 +98,40 @@ def save_watermark(wm):
     with open(WATERMARK_PATH, "w", encoding="utf-8") as f:
         json.dump(wm, f, ensure_ascii=False, indent=2)
 
+def load_auto_peers():
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, encoding="utf-8-sig") as f:
+                cfg = json.load(f)
+            return list(cfg.get("auto_peers", []) or [])
+        except Exception:
+            return []
+    return []
+
+def save_auto_peers(peers):
+    # 只改 auto_peers，其他配置原样保留
+    cfg = {}
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, encoding="utf-8-sig") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    cfg["decrypted"] = cfg.get("decrypted", DECRYPTED)
+    cfg["out_dir"] = cfg.get("out_dir", OUT_DIR)
+    cfg["me_wxid"] = cfg.get("me_wxid", ME_WXID)
+    cfg["port"] = cfg.get("port", PORT)
+    seen = set()
+    clean = []
+    for p in peers or []:
+        if isinstance(p, str) and p and p not in seen:
+            seen.add(p)
+            clean.append(p)
+    cfg["auto_peers"] = clean
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    return clean
+
 def list_sessions():
     """返回 423 个会话：username、显示名、单聊/群、最后时间、摘要。"""
     base = DECRYPTED
@@ -216,7 +250,8 @@ INDEX_HTML = """<!DOCTYPE html>
 h1{font-size:18px;margin:8px 0} .card{background:#fff;border-radius:8px;padding:14px;margin:10px 0}
 input[type=search]{width:100%;padding:9px 10px;border:1px solid #ccc;border-radius:6px;font-size:15px}
 label.row{display:flex;gap:8px;align-items:center;padding:7px 4px;border-bottom:1px solid #eee;cursor:pointer}
-label.row:hover{background:#f7f7f7} .nm{flex:1} .meta{color:#888;font-size:12px}
+label.row:hover{background:#f7f7f7} .row{display:flex;gap:8px;align-items:center;padding:7px 4px;border-bottom:1px solid #eee}
+.row:hover{background:#f7f7f7} .nm{flex:1} .meta{color:#888;font-size:12px}
 button{padding:10px 16px;border:0;border-radius:6px;background:#07c160;color:#fff;font-size:15px;cursor:pointer;margin-right:8px}
 button.sec{background:#576b95} button:disabled{opacity:.5}
 #preview{background:#fafafa;border:1px solid #eee;border-radius:6px;padding:10px;max-height:400px;overflow:auto}
@@ -231,6 +266,7 @@ button.sec{background:#576b95} button:disabled{opacity:.5}
 <h1>微信一键导出（只在你电脑上跑）</h1>
 <div class="card"><div>密码已验证。本页只读已解密的库，不碰密钥文件。选好人/群，先预览，确认后再导出发送。</div>
 <div class="warn">发送 = 在本机生成 JSON + 写 send_request.json，等接收方经 Tailscale 来取；图片/视频/文件正文目前是 [图片]/[视频] 占位 + 标题，不含原文件字节。</div></div>
+<div class="card"><b>自动导出列表</b>（每小时自动导新增，改完立即生效，下次定时跑就按新名单）<div id="autoList" style="margin-top:8px">加载中…</div></div>
 <div class="card">
 <input type="search" id="q" placeholder="搜名字 / 备注 / 群名…">
 <div style="margin:10px 0"><label><input type="radio" name="mode" value="new" checked> 新增（上次导完之后的新消息）</label>
@@ -241,10 +277,14 @@ button.sec{background:#576b95} button:disabled{opacity:.5}
 <div id="status" style="margin-top:10px;color:#333"></div><div id="preview"></div></div>
 <script>
 let sessions=[];
-async function load(){ const r=await fetch('/api/sessions'); const j=await r.json(); sessions=j.sessions||[]; render(''); }
+let autoSet=new Set();
+async function loadAuto(){ try{ const r=await fetch('/api/auto_peers'); const j=await r.json(); autoSet=new Set(j.auto_peers||[]); const el=document.getElementById('autoList'); const d=j.details||[]; el.innerHTML=d.length?d.map(x=>`<span style="display:inline-block;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:12px;padding:2px 8px;margin:2px">${x.name} ${x.is_group?'(群)':''} <a href="#" data-rm="${x.username}" style="color:#b00;text-decoration:none">×</a></span>`).join(''):'还没加，点下面每行右边的“＋ 自动”就能加'; el.querySelectorAll('[data-rm]').forEach(a=>a.onclick=async(e)=>{e.preventDefault(); await toggleAuto(a.getAttribute('data-rm'));}); }catch(e){ document.getElementById('autoList').textContent='加载失败'; } }
+async function toggleAuto(u){ const cur=[...autoSet]; const i=cur.indexOf(u); if(i>=0) cur.splice(i,1); else cur.push(u); const r=await fetch('/api/auto_peers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:cur})}); const j=await r.json(); autoSet=new Set(j.auto_peers||cur); await loadAuto(); render(document.getElementById('q').value); }
+async function load(){ const r=await fetch('/api/sessions'); const j=await r.json(); sessions=j.sessions||[]; await loadAuto(); render(''); }
 function render(k){ const el=document.getElementById('list'); k=(k||'').toLowerCase();
  const f=sessions.filter(s=>!k||s.name.toLowerCase().includes(k)||s.username.toLowerCase().includes(k));
- el.innerHTML=f.slice(0,200).map(s=>`<label class="row"><input type="checkbox" class="pick" value="${s.username}"><span class="nm">${s.name} ${s.is_group?'(群)':''}</span><span class="meta">${s.last_time||''}</span></label>`).join('')||'没找到'; }
+ el.innerHTML=f.slice(0,200).map(s=>{ const inAuto=autoSet.has(s.username); return `<div class="row"><label style="flex:1;display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="pick" value="${s.username}"><span class="nm">${s.name} ${s.is_group?'(群)':''}</span><span class="meta">${s.last_time||''}</span></label><button style="padding:4px 10px;font-size:13px;margin:0;background:${inAuto?'#e0e0e0;color:#333':'#07c160'}" data-auto="${s.username}">${inAuto?'✓ 自动':'＋ 自动'}</button></div>`; }).join('')||'没找到';
+ el.querySelectorAll('[data-auto]').forEach(b=>b.onclick=async()=>{ await toggleAuto(b.getAttribute('data-auto')); }); }
 document.getElementById('q').addEventListener('input',e=>render(e.target.value));
 function picks(){return [...document.querySelectorAll('.pick:checked')].map(x=>x.value);}
 function mode(){return document.querySelector('input[name=mode]:checked').value;}
@@ -336,6 +376,22 @@ class Handler(BaseHTTPRequestHandler):
             sessions, _ = list_sessions()
             self._send_json({"count": len(sessions), "sessions": sessions})
             return
+        if parsed.path == "/api/auto_peers":
+            peers = load_auto_peers()
+            try:
+                sessions, contact_info = list_sessions()
+                name_map = {s["username"]: s["name"] for s in sessions}
+                group_map = {s["username"]: s["is_group"] for s in sessions}
+            except Exception:
+                name_map = {}
+                group_map = {}
+                contact_info = {}
+            details = []
+            for u in peers:
+                nm = name_map.get(u) or contact_info.get(u, u)
+                details.append({"username": u, "name": nm, "is_group": bool(group_map.get(u, False))})
+            self._send_json({"auto_peers": peers, "details": details})
+            return
         if parsed.path == "/api/preview":
             qs = urllib.parse.parse_qs(parsed.query)
             peer = qs.get("peer", [""])[0]
@@ -394,6 +450,21 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(raw.decode("utf-8") or "{}")
         except Exception:
             data = {}
+        if parsed.path == "/api/auto_peers":
+            peers = data.get("peers", None)
+            if peers is None and "peer" in data:
+                cur = load_auto_peers()
+                if data.get("action") == "remove":
+                    cur = [x for x in cur if x != data["peer"]]
+                else:
+                    if data["peer"] not in cur:
+                        cur.append(data["peer"])
+                peers = cur
+            if peers is None:
+                peers = load_auto_peers()
+            clean = save_auto_peers(peers)
+            self._send_json({"ok": True, "auto_peers": clean})
+            return
         if parsed.path == "/api/export":
             peers = data.get("peers", [])
             mode = data.get("mode", "new")
