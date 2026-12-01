@@ -1,0 +1,19 @@
+# 个人配置与密钥，绝不进仓库
+config.json
+password.txt
+# 导出的聊天记录与水位
+export/
+*.json
+!config.example.json
+# 解密库与微信原数据
+decrypted/
+*.db
+*.db-wal
+*.db-shm
+# 日志
+*.log
+auto_export.log
+server*.log
+# Windows 任务与临时文件
+__pycache__/
+*.pyc

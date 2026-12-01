@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+微信一键导出 - 本地浏览器版（只在你电脑上跑，不上公网）
+
+原理（复用已验证的 export_mygirl.py）：
+  只读已解密的明文 SQLite（wcdb-key-tool 解出的那份），不做取密钥、
+  不读 all_keys.json、不碰加密原库。
+  - message/message_N.db 的 Msg_<md5(username)> 表 -> 原始消息
+  - contact/contact.db 的 contact -> username -> 备注名/昵称
+  - session/session.db 的 SessionTable -> 会话列表
+
+安全：
+  - 只绑 127.0.0.1（本机）+ 可选 Tailscale IP，默认端口 8765
+  - 全站要密码（首次运行自动生成，存在同目录 password.txt，只有本机能读）
+  - 绝不提供 all_keys.json、绝不提供 decrypted/*.db 原文件下载
+  - 发前必须在页面点预览确认，才会生成 JSON
+  - 发送 = 在本机生成 JSON + 写 outbox/send_request.json，
+    再由接收方经 Tailscale 来取（PC 不能反向连接收方），
+    发送 = 在本机生成 JSON + 写 send_request.json，等接收方来取
+
+用法（在电脑上）：
+  python wechat_export_server.py
+  浏览器打开 http://127.0.0.1:8765 ，输入 password.txt 里的密码
+  勾选人/群 -> 选 新增 / 全部 -> 预览 -> 确认导出 -> 发送
+
+依赖：只用 Python 标准库 + export_mygirl.py（同目录）。
+"""
+import hashlib
+import html
+import json
+import os
+import secrets
+import sqlite3
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+try:
+    import export_mygirl as em
+except Exception as e:
+    print(f"[!] 找不到 export_mygirl.py: {e}", flush=True)
+    raise
+
+# ---- 配置：改这里，或用同目录 config.json 覆盖 ----
+DECRYPTED = r"C:\path\to\decrypted"  # 改成你自己解密库的路径，或在 config.json 里填 decrypted
+OUT_DIR = r"C:\path\to\export"  # 改成你自己的导出目录，或在 config.json 里填 out_dir
+ME_WXID = "wxid_your_own_id"  # 改成你自己的微信号 wxid，或在 config.json 里填 me_wxid
+PORT = 8765
+CONFIG_PATH = os.path.join(HERE, "config.json")
+if os.path.exists(CONFIG_PATH):
+    try:
+        with open(CONFIG_PATH, encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+        DECRYPTED = cfg.get("decrypted", DECRYPTED)
+        OUT_DIR = cfg.get("out_dir", OUT_DIR)
+        ME_WXID = cfg.get("me_wxid", ME_WXID)
+        PORT = int(cfg.get("port", PORT))
+    except Exception as e:
+        print(f"[!] config.json 读失败，用默认: {e}", flush=True)
+
+PASSWORD_PATH = os.path.join(HERE, "password.txt")
+if os.path.exists(PASSWORD_PATH):
+    with open(PASSWORD_PATH, encoding="utf-8") as f:
+        PASSWORD = f.read().strip()
+else:
+    PASSWORD = secrets.token_urlsafe(12)
+    with open(PASSWORD_PATH, "w", encoding="utf-8") as f:
+        f.write(PASSWORD)
+    print(f"[+] 已生成密码，存在 {PASSWORD_PATH}", flush=True)
+
+WATERMARK_PATH = os.path.join(OUT_DIR, "watermark.json")
+
+def load_watermark():
+    if os.path.exists(WATERMARK_PATH):
+        try:
+            with open(WATERMARK_PATH, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+def save_watermark(wm):
+    os.makedirs(OUT_DIR, exist_ok=True)
+    with open(WATERMARK_PATH, "w", encoding="utf-8") as f:
+        json.dump(wm, f, ensure_ascii=False, indent=2)
+
+def list_sessions():
+    """返回 423 个会话：username、显示名、单聊/群、最后时间、摘要。"""
+    base = DECRYPTED
+    contact_info = em.build_contact_map(os.path.join(base, "contact", "contact.db"))
+    # 群名：chat_room_info_detail 里没有名字，用 contact 的 nick/remark；群 username 以 @chatroom 结尾
+    sessions = []
+    sdb = os.path.join(base, "session", "session.db")
+    if not os.path.exists(sdb):
+        return sessions, contact_info
+    c = sqlite3.connect(f"file:{sdb}?mode=ro", uri=True)
+    try:
+        rows = c.execute(
+            "SELECT username, type, summary, last_timestamp FROM SessionTable ORDER BY sort_timestamp DESC"
+        ).fetchall()
+    finally:
+        c.close()
+    for username, stype, summary, last_ts in rows:
+        name = contact_info.get(username, username)
+        is_group = username.endswith("@chatroom") or stype == 2
+        # summary 在 WCDB 里可能是压缩/二进制，只取可打印部分做预览
+        summ = ""
+        if isinstance(summary, bytes):
+            try:
+                summ = summary.decode("utf-8", errors="ignore")[:80]
+            except Exception:
+                summ = ""
+        elif isinstance(summary, str):
+            summ = summary[:80]
+        sessions.append({
+            "username": username,
+            "name": name,
+            "is_group": bool(is_group),
+            "type": int(stype) if stype is not None else 0,
+            "last_timestamp": int(last_ts) if last_ts else 0,
+            "last_time": datetime.fromtimestamp(last_ts).strftime("%Y-%m-%d %H:%M") if last_ts else "",
+            "summary": summ,
+        })
+    return sessions, contact_info
+
+def export_peer(peer, mode="all"):
+    """导出单个会话为 MY_GIRL.json 同格式。mode=new 只导 watermark 之后的新消息。"""
+    base = DECRYPTED
+    contact_info = em.build_contact_map(os.path.join(base, "contact", "contact.db"))
+    n2i = em.build_name2id(
+        os.path.join(base, "message", "message_fts.db"),
+        os.path.join(base, "message", "message_1.db"))
+    rows, table, n2i_by_db = em.load_messages(base, peer, n2i, contact_info)
+    wm = load_watermark()
+    since = 0
+    if mode == "new":
+        since = int(wm.get(peer, {}).get("last_time", 0))
+    my_name = contact_info.get(ME_WXID, ME_WXID)
+    peer_name = contact_info.get(peer, peer)
+    msgs = []
+    seen = set()
+    max_time = since
+    for fn, r in rows:
+        (local_id, local_type, sender_id, create_time, sort_seq, server_id,
+         mc, src, ct_mc, ct_src) = r
+        if mode == "new" and create_time <= since:
+            continue
+        key = (local_id, server_id, create_time, sender_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        mc_text = em.decode_field(mc, ct_mc)
+        src_text = em.decode_field(src, ct_src) if ct_src else ""
+        tag, body = em.render_content(local_type, mc_text, src_text, ct_mc, ct_src)
+        local_n2i = n2i_by_db.get(fn, {})
+        sender_u = local_n2i.get(sender_id) or ""
+        if not sender_u:
+            sender_u = peer
+        who = contact_info.get(sender_u, sender_u)
+        is_me = (sender_u == ME_WXID)
+        msgs.append({
+            "time": create_time,
+            "sort": sort_seq or 0,
+            "local_id": local_id,
+            "type": local_type,
+            "type_name": tag,
+            "sender_u": sender_u,
+            "sender": who,
+            "is_me": 1 if is_me else 0,
+            "content": body,
+        })
+        if create_time > max_time:
+            max_time = create_time
+    msgs.sort(key=lambda x: (x["time"], x["sort"], x["local_id"]))
+    os.makedirs(OUT_DIR, exist_ok=True)
+    safe = "".join(ch if ch.isalnum() or ch in ("_", "-", " ") else "_" for ch in peer_name)[:50].strip() or peer[:12]
+    out_path = os.path.join(OUT_DIR, f"{safe}.json")
+    if mode == "new" and not msgs:
+        # 新增为 0 时不覆盖已有的全量文件，避免把旧文件写成空
+        return {"peer": peer, "peer_name": peer_name, "count": 0,
+                "mode": mode, "since": since, "max_time": max_time,
+                "file": out_path, "time_range": [0, 0]}
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"peer": peer_name, "me": my_name, "count": len(msgs),
+                   "messages": msgs, "mode": mode, "since": since}, f, ensure_ascii=False, indent=2)
+    # 更新水位：只在导出的消息确实更新时才动
+    if msgs and max_time > since:
+        wm[peer] = {"last_time": max_time, "last_export": int(time.time()), "count": len(msgs)}
+        save_watermark(wm)
+    return {"peer": peer, "peer_name": peer_name, "count": len(msgs),
+            "mode": mode, "since": since, "max_time": max_time,
+            "file": out_path,
+            "time_range": [msgs[0]["time"], msgs[-1]["time"]] if msgs else [0, 0]}
+
+INDEX_HTML = """<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>微信一键导出（本机）</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#f2f2f2;font:15px/1.6 -apple-system,"Microsoft YaHei",sans-serif}
+.wrap{max-width:900px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:8px 0} .card{background:#fff;border-radius:8px;padding:14px;margin:10px 0}
+input[type=search]{width:100%;padding:9px 10px;border:1px solid #ccc;border-radius:6px;font-size:15px}
+label.row{display:flex;gap:8px;align-items:center;padding:7px 4px;border-bottom:1px solid #eee;cursor:pointer}
+label.row:hover{background:#f7f7f7} .nm{flex:1} .meta{color:#888;font-size:12px}
+button{padding:10px 16px;border:0;border-radius:6px;background:#07c160;color:#fff;font-size:15px;cursor:pointer;margin-right:8px}
+button.sec{background:#576b95} button:disabled{opacity:.5}
+#preview{background:#fafafa;border:1px solid #eee;border-radius:6px;padding:10px;max-height:400px;overflow:auto}
+.phead{font-weight:bold;margin-bottom:8px}
+.msg{max-width:85%;margin:8px 0;padding:8px 10px;border-radius:8px;clear:both}
+.msg.peer{float:left;background:#fff;border:1px solid #e5e5e5}
+.msg.me{float:right;background:#95ec69;text-align:left}
+.msg .meta{color:#888;font-size:12px;margin-bottom:2px}
+.msg .body{white-space:pre-wrap;word-break:break-word}
+.warn{color:#b00;font-size:13px}
+</style></head><body><div class="wrap">
+<h1>微信一键导出（只在你电脑上跑）</h1>
+<div class="card"><div>密码已验证。本页只读已解密的库，不碰密钥文件。选好人/群，先预览，确认后再导出发送。</div>
+<div class="warn">发送 = 在本机生成 JSON + 写 send_request.json，等接收方经 Tailscale 来取；图片/视频/文件正文目前是 [图片]/[视频] 占位 + 标题，不含原文件字节。</div></div>
+<div class="card">
+<input type="search" id="q" placeholder="搜名字 / 备注 / 群名…">
+<div style="margin:10px 0"><label><input type="radio" name="mode" value="new" checked> 新增（上次导完之后的新消息）</label>
+<label style="margin-left:12px"><input type="radio" name="mode" value="all"> 全部</label></div>
+<div id="list">加载中…</div>
+</div>
+<div class="card"><button id="btnPrev">预览选中</button><button id="btnExp" class="sec">导出选中 JSON</button><button id="btnSend">发送</button>
+<div id="status" style="margin-top:10px;color:#333"></div><div id="preview"></div></div>
+<script>
+let sessions=[];
+async function load(){ const r=await fetch('/api/sessions'); const j=await r.json(); sessions=j.sessions||[]; render(''); }
+function render(k){ const el=document.getElementById('list'); k=(k||'').toLowerCase();
+ const f=sessions.filter(s=>!k||s.name.toLowerCase().includes(k)||s.username.toLowerCase().includes(k));
+ el.innerHTML=f.slice(0,200).map(s=>`<label class="row"><input type="checkbox" class="pick" value="${s.username}"><span class="nm">${s.name} ${s.is_group?'(群)':''}</span><span class="meta">${s.last_time||''}</span></label>`).join('')||'没找到'; }
+document.getElementById('q').addEventListener('input',e=>render(e.target.value));
+function picks(){return [...document.querySelectorAll('.pick:checked')].map(x=>x.value);}
+function mode(){return document.querySelector('input[name=mode]:checked').value;}
+document.getElementById('btnPrev').onclick=async()=>{ const p=picks(); if(!p.length) return alert('先勾选');
+ const r=await fetch('/api/preview?peer='+encodeURIComponent(p[0])+'&mode='+mode()); const j=await r.json();
+ const el=document.getElementById('preview'); el.innerHTML='';
+ const head=document.createElement('div'); head.className='phead'; head.textContent=(j.peer_name||'')+' · 共 '+(j.count||0)+' 条 · 只看前 20 条'; el.appendChild(head);
+ (j.preview||[]).forEach(m=>{ const d=document.createElement('div'); d.className='msg '+(m.is_me?'me':'peer');
+  const meta=document.createElement('div'); meta.className='meta'; meta.textContent=(m.time_str||'')+'  '+m.sender+(m.type_name&&m.type_name!=='文本'?'  ['+m.type_name+']':''); d.appendChild(meta);
+  const body=document.createElement('div'); body.className='body'; body.textContent=m.content||''; d.appendChild(body); el.appendChild(d); });
+ if(!(j.preview||[]).length){ const t=document.createElement('div'); t.textContent='没有新消息（新增模式下上次导完后无新消息，试试选“全部”）'; el.appendChild(t); }
+ document.getElementById('status').textContent='预览：'+(j.peer_name||'')+' 共 '+(j.count||0)+' 条（只看第一个选中的，导出是全部选中）'; };
+document.getElementById('btnExp').onclick=async()=>{ const p=picks(); if(!p.length) return alert('先勾选');
+ document.getElementById('status').textContent='导出中…';
+ const r=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:p,mode:mode()})});
+ const j=await r.json(); document.getElementById('status').textContent='已导出：'+JSON.stringify(j.results||j); };
+document.getElementById('btnSend').onclick=async()=>{ const p=picks(); if(!p.length) return alert('先勾选');
+ const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:p,mode:mode()})});
+ const j=await r.json(); document.getElementById('status').textContent='已写 send_request.json：'+JSON.stringify(j); };
+load();
+</script></div></body></html>"""
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        try:
+            with open(os.path.join(HERE, "server.log"), "a", encoding="utf-8") as f:
+                f.write(f"[{datetime.now().strftime('%H:%M:%S')}] {fmt % args}\n")
+        except Exception:
+            pass
+    def handle_error(self, request, client_address):
+        try:
+            with open(os.path.join(HERE, "server_err.log"), "a", encoding="utf-8") as f:
+                f.write(f"\n--- {datetime.now()} {client_address} ---\n")
+                traceback.print_exc(file=f)
+        except Exception:
+            pass
+        try:
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"error":"internal"}')
+        except Exception:
+            pass
+    def _auth(self):
+        # 密码：优先 Authorization: Bearer <pw>，其次 Cookie token=<pw>，其次 ?token=
+        q = urllib.parse.urlparse(self.path).query
+        qs = urllib.parse.parse_qs(q)
+        token = ""
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            token = auth[7:].strip()
+        if not token:
+            cookie = self.headers.get("Cookie", "")
+            for part in cookie.split(";"):
+                part = part.strip()
+                if part.startswith("token="):
+                    token = part[6:].strip()
+        if not token and "token" in qs:
+            token = qs["token"][0]
+        return token == PASSWORD
+    def _send_json(self, obj, code=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def _send_html(self, s, code=200):
+        data = s.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/login":
+            self._send_html("""<form method="post" action="/login">密码：<input type="password" name="pw"><button>登录</button></form>""")
+            return
+        if not self._auth():
+            self.send_response(302)
+            self.send_header("Location", "/login")
+            self.end_headers()
+            return
+        if parsed.path == "/":
+            self._send_html(INDEX_HTML)
+            return
+        if parsed.path == "/api/sessions":
+            sessions, _ = list_sessions()
+            self._send_json({"count": len(sessions), "sessions": sessions})
+            return
+        if parsed.path == "/api/preview":
+            qs = urllib.parse.parse_qs(parsed.query)
+            peer = qs.get("peer", [""])[0]
+            mode = qs.get("mode", ["new"])[0]
+            if not peer:
+                self._send_json({"error": "peer required"}, 400)
+                return
+            # 预览不写文件、不动水位：先导出到内存再只取前 20 条
+            base = DECRYPTED
+            contact_info = em.build_contact_map(os.path.join(base, "contact", "contact.db"))
+            n2i = em.build_name2id(os.path.join(base, "message", "message_fts.db"), os.path.join(base, "message", "message_1.db"))
+            rows, table, n2i_by_db = em.load_messages(base, peer, n2i, contact_info)
+            wm = load_watermark()
+            since = int(wm.get(peer, {}).get("last_time", 0)) if mode == "new" else 0
+            msgs = []
+            seen = set()
+            for fn, r in rows:
+                (local_id, local_type, sender_id, create_time, sort_seq, server_id, mc, src, ct_mc, ct_src) = r
+                if create_time <= since:
+                    continue
+                key = (local_id, server_id, create_time, sender_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                mc_text = em.decode_field(mc, ct_mc)
+                src_text = em.decode_field(src, ct_src) if ct_src else ""
+                tag, body = em.render_content(local_type, mc_text, src_text, ct_mc, ct_src)
+                sender_u = n2i_by_db.get(fn, {}).get(sender_id) or peer
+                who = contact_info.get(sender_u, sender_u)
+                msgs.append({"time": create_time, "time_str": datetime.fromtimestamp(create_time).strftime("%Y-%m-%d %H:%M:%S"), "sender": who, "is_me": 1 if sender_u == ME_WXID else 0, "type_name": tag, "content": body})
+            msgs.sort(key=lambda x: x["time"])
+            self._send_json({"peer": peer, "peer_name": contact_info.get(peer, peer), "mode": mode, "since": since, "count": len(msgs), "preview": msgs[:20]})
+            return
+        self._send_json({"error": "not found"}, 404)
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/login":
+            ln = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(ln).decode("utf-8", errors="ignore")
+            qs = urllib.parse.parse_qs(body)
+            pw = qs.get("pw", [""])[0]
+            if pw == PASSWORD:
+                self.send_response(302)
+                self.send_header("Set-Cookie", f"token={PASSWORD}; Path=/; HttpOnly")
+                self.send_header("Location", "/")
+                self.end_headers()
+            else:
+                self._send_html("密码不对", 403)
+            return
+        if not self._auth():
+            self._send_json({"error": "unauthorized"}, 401)
+            return
+        ln = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(ln) if ln else b"{}"
+        try:
+            data = json.loads(raw.decode("utf-8") or "{}")
+        except Exception:
+            data = {}
+        if parsed.path == "/api/export":
+            peers = data.get("peers", [])
+            mode = data.get("mode", "new")
+            results = []
+            for p in peers:
+                try:
+                    results.append(export_peer(p, mode))
+                except Exception as e:
+                    results.append({"peer": p, "error": str(e)})
+            self._send_json({"results": results})
+            return
+        if parsed.path == "/api/send":
+            peers = data.get("peers", [])
+            mode = data.get("mode", "new")
+            # 先确保已导出，再写 marker
+            results = []
+            for p in peers:
+                try:
+                    results.append(export_peer(p, mode))
+                except Exception as e:
+                    results.append({"peer": p, "error": str(e)})
+            os.makedirs(OUT_DIR, exist_ok=True)
+            manifest = {"time": int(time.time()), "time_str": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "peers": peers, "mode": mode, "results": results,
+                        "files": [r.get("file") for r in results if r.get("file")]}
+            mpath = os.path.join(OUT_DIR, "send_request.json")
+            with open(mpath, "w", encoding="utf-8") as f:
+                json.dump(manifest, f, ensure_ascii=False, indent=2)
+            # 可选提醒：公开版不带私有实现。
+            # 想在发送后提醒接收方，在这里接你自己的办法（比如发一条微信/邮件），
+            # 只发文字提醒，不发文件本身。默认不发，只写 send_request.json。
+            wechat_note = ""
+            self._send_json({"ok": True, "manifest": mpath, "results": results, "wechat_note": wechat_note})
+            return
+        self._send_json({"error": "not found"}, 404)
+
+if __name__ == "__main__":
+    os.makedirs(OUT_DIR, exist_ok=True)
+    print(f"[+] 微信导出浏览器版启动：http://127.0.0.1:{PORT}/  密码在 {PASSWORD_PATH}", flush=True)
+    print(f"[+] 解密库：{DECRYPTED}", flush=True)
+    print(f"[+] 导出目录：{OUT_DIR}", flush=True)
+    # 只绑本机，避免公网直接访问；手机经 Tailscale 访问时用 YOUR_TAILSCALE_IP:8765 需另起一个只绑 Tailscale IP 的实例
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

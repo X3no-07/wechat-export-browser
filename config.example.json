@@ -1,0 +1,7 @@
+{
+  "auto_peers": [],
+  "decrypted": "C:\\path\\to\\decrypted",
+  "me_wxid": "wxid_your_own_id",
+  "out_dir": "C:\\path\\to\\export",
+  "port": 8765
+}
