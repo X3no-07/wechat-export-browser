@@ -132,6 +132,41 @@ def save_auto_peers(peers):
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     return clean
 
+def load_pinned_peers():
+    # 页面上手动置顶的会话：微信的置顶状态不在解密库里（SessionTable 没有置顶字段），
+    # 所以置顶只能在这里记一份，存在 config.json 的 pinned_peers 里，置顶的排在列表最前面。
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, encoding="utf-8-sig") as f:
+                cfg = json.load(f)
+            return list(cfg.get("pinned_peers", []) or [])
+        except Exception:
+            return []
+    return []
+
+def save_pinned_peers(peers):
+    cfg = {}
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, encoding="utf-8-sig") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    cfg["decrypted"] = cfg.get("decrypted", DECRYPTED)
+    cfg["out_dir"] = cfg.get("out_dir", OUT_DIR)
+    cfg["me_wxid"] = cfg.get("me_wxid", ME_WXID)
+    cfg["port"] = cfg.get("port", PORT)
+    seen = set()
+    clean = []
+    for p in peers or []:
+        if isinstance(p, str) and p and p not in seen:
+            seen.add(p)
+            clean.append(p)
+    cfg["pinned_peers"] = clean
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    return clean
+
 def list_sessions():
     """返回 423 个会话：username、显示名、单聊/群、最后时间、摘要。"""
     base = DECRYPTED
@@ -169,6 +204,12 @@ def list_sessions():
             "last_time": datetime.fromtimestamp(last_ts).strftime("%Y-%m-%d %H:%M") if last_ts else "",
             "summary": summ,
         })
+    # 置顶的排最前面（其余仍按最后消息时间排）。注意：原来 render 只取前 200 条，
+    # 排 200 名开外的会话在列表里根本看不到，只能靠搜索框找，这次一起修掉，全部都渲染。
+    pinned = set(load_pinned_peers())
+    for s in sessions:
+        s["pinned"] = s["username"] in pinned
+    sessions.sort(key=lambda s: (not s["pinned"], -(s["last_timestamp"] or 0)))
     return sessions, contact_info
 
 def export_peer(peer, mode="all"):
@@ -276,6 +317,7 @@ button.sec{background:#576b95} button:disabled{opacity:.5}
 <input type="search" id="q" placeholder="搜名字 / 备注 / 群名…">
 <div style="margin:10px 0"><label><input type="radio" name="mode" value="new" checked> 新增（上次导完之后的新消息）</label>
 <label style="margin-left:12px"><input type="radio" name="mode" value="all"> 全部</label></div>
+<div style="color:#666;font-size:13px">📌 置顶：微信里的置顶这个库里没有标记，点每行右边的“📌 置顶”就能让它排在最前面。列表现在全部显示（原来只显示前 200 个，排后面的根本看不到）。</div>
 <div id="list">加载中…</div>
 </div>
 <div class="card"><button id="btnPrev">预览选中</button><button id="btnExp" class="sec">导出选中 JSON</button><button id="btnSend">发送</button>
@@ -283,14 +325,18 @@ button.sec{background:#576b95} button:disabled{opacity:.5}
 <script>
 let sessions=[];
 let autoSet=new Set();
+let pinSet=new Set();
+async function loadPins(){ try{ const r=await fetch('/api/pinned'); const j=await r.json(); pinSet=new Set(j.pinned_peers||[]); }catch(e){} }
+async function togglePin(u){ const cur=[...pinSet]; const i=cur.indexOf(u); if(i>=0) cur.splice(i,1); else cur.push(u); const r=await fetch('/api/pinned',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:cur})}); const j=await r.json(); pinSet=new Set(j.pinned_peers||cur); await load(); render(document.getElementById('q').value); }
 async function loadAuto(){ try{ const r=await fetch('/api/auto_peers'); const j=await r.json(); autoSet=new Set(j.auto_peers||[]); const el=document.getElementById('autoList'); const d=j.details||[]; el.innerHTML=d.length?d.map(x=>`<span style="display:inline-block;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:12px;padding:2px 8px;margin:2px">${x.name} ${x.is_group?'(群)':''} <a href="#" data-rm="${x.username}" style="color:#b00;text-decoration:none">×</a></span>`).join(''):'还没加，点下面每行右边的“＋ 自动”就能加'; el.querySelectorAll('[data-rm]').forEach(a=>a.onclick=async(e)=>{e.preventDefault(); await toggleAuto(a.getAttribute('data-rm'));}); }catch(e){ document.getElementById('autoList').textContent='加载失败'; } }
 async function toggleAuto(u){ const cur=[...autoSet]; const i=cur.indexOf(u); if(i>=0) cur.splice(i,1); else cur.push(u); const r=await fetch('/api/auto_peers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:cur})}); const j=await r.json(); autoSet=new Set(j.auto_peers||cur); await loadAuto(); render(document.getElementById('q').value); }
 async function loadHist(){ try{ const r=await fetch('/api/history'); const j=await r.json(); const el=document.getElementById('histList'); const h=j.history||[]; el.innerHTML=h.length?h.map(x=>`<div class="row"><span class="nm">${x.name} ${x.is_group?'(群)':''}</span><span class="meta">${x.first_date||''} → ${x.last_date||''} · 最后发 ${x.last_export_str||''}</span></div>`).join(''):'还没发过，勾选上面的人、导出发送后这里就会显示'; }catch(e){ document.getElementById('histList').textContent='加载失败'; } }
-async function load(){ const r=await fetch('/api/sessions'); const j=await r.json(); sessions=j.sessions||[]; await loadAuto(); await loadHist(); render(''); }
+async function load(){ const r=await fetch('/api/sessions'); const j=await r.json(); sessions=j.sessions||[]; await loadAuto(); await loadPins(); await loadHist(); render(''); }
 function render(k){ const el=document.getElementById('list'); k=(k||'').toLowerCase();
  const f=sessions.filter(s=>!k||s.name.toLowerCase().includes(k)||s.username.toLowerCase().includes(k));
- el.innerHTML=f.slice(0,500).map(s=>{ const inAuto=autoSet.has(s.username); return `<div class="row"><label style="flex:1;display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="pick" value="${s.username}"><span class="nm">${s.name} ${s.is_group?'(群)':''}</span><span class="meta">${s.last_time||''}</span></label><button style="padding:4px 10px;font-size:13px;margin:0;background:${inAuto?'#e0e0e0;color:#333':'#07c160'}" data-auto="${s.username}">${inAuto?'✓ 自动':'＋ 自动'}</button></div>`; }).join('')||'没找到';
- el.querySelectorAll('[data-auto]').forEach(b=>b.onclick=async()=>{ await toggleAuto(b.getAttribute('data-auto')); }); }
+ el.innerHTML=f.map(s=>{ const inAuto=autoSet.has(s.username); const inPin=pinSet.has(s.username); return `<div class="row"><label style="flex:1;display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="pick" value="${s.username}"><span class="nm">${inPin?'📌 ':''}${s.name} ${s.is_group?'(群)':''}</span><span class="meta">${s.last_time||''}</span></label><button style="padding:4px 10px;font-size:13px;margin:0;background:${inPin?'#fff3cd;color:#856404':'#f0f0f0;color:#333'}" data-pin="${s.username}">${inPin?'📌 已置顶':'📌 置顶'}</button><button style="padding:4px 10px;font-size:13px;margin:0;background:${inAuto?'#e0e0e0;color:#333':'#07c160'}" data-auto="${s.username}">${inAuto?'✓ 自动':'＋ 自动'}</button></div>`; }).join('')||'没找到';
+ el.querySelectorAll('[data-auto]').forEach(b=>b.onclick=async()=>{ await toggleAuto(b.getAttribute('data-auto')); });
+ el.querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{ await togglePin(b.getAttribute('data-pin')); }); }
 document.getElementById('q').addEventListener('input',e=>render(e.target.value));
 function picks(){return [...document.querySelectorAll('.pick:checked')].map(x=>x.value);}
 function mode(){return document.querySelector('input[name=mode]:checked').value;}
@@ -398,6 +444,9 @@ class Handler(BaseHTTPRequestHandler):
                 details.append({"username": u, "name": nm, "is_group": bool(group_map.get(u, False))})
             self._send_json({"auto_peers": peers, "details": details})
             return
+        if parsed.path == "/api/pinned":
+            self._send_json({"pinned_peers": load_pinned_peers()})
+            return
         if parsed.path == "/api/history":
             wm = load_watermark()
             try:
@@ -501,6 +550,21 @@ class Handler(BaseHTTPRequestHandler):
                 peers = load_auto_peers()
             clean = save_auto_peers(peers)
             self._send_json({"ok": True, "auto_peers": clean})
+            return
+        if parsed.path == "/api/pinned":
+            peers = data.get("peers", None)
+            if peers is None and "peer" in data:
+                cur = load_pinned_peers()
+                if data.get("action") == "remove":
+                    cur = [x for x in cur if x != data["peer"]]
+                else:
+                    if data["peer"] not in cur:
+                        cur.append(data["peer"])
+                peers = cur
+            if peers is None:
+                peers = load_pinned_peers()
+            clean = save_pinned_peers(peers)
+            self._send_json({"ok": True, "pinned_peers": clean})
             return
         if parsed.path == "/api/export":
             peers = data.get("peers", [])
