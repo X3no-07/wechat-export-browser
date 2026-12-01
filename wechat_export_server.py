@@ -231,9 +231,13 @@ def export_peer(peer, mode="all"):
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump({"peer": peer_name, "me": my_name, "count": len(msgs),
                    "messages": msgs, "mode": mode, "since": since}, f, ensure_ascii=False, indent=2)
-    # 更新水位：只在导出的消息确实更新时才动
+    # 更新水位：只在导出的消息确实更新时才动，first_time 只记第一次（或更早的补导）
     if msgs and max_time > since:
-        wm[peer] = {"last_time": max_time, "last_export": int(time.time()), "count": len(msgs)}
+        old = wm.get(peer, {})
+        first_time = old.get("first_time") or msgs[0]["time"]
+        if old.get("first_time") and msgs[0]["time"] < old["first_time"]:
+            first_time = msgs[0]["time"]
+        wm[peer] = {"first_time": int(first_time), "last_time": max_time, "last_export": int(time.time()), "count": len(msgs)}
         save_watermark(wm)
     return {"peer": peer, "peer_name": peer_name, "count": len(msgs),
             "mode": mode, "since": since, "max_time": max_time,
@@ -267,6 +271,7 @@ button.sec{background:#576b95} button:disabled{opacity:.5}
 <div class="card"><div>密码已验证。本页只读已解密的库，不碰密钥文件。选好人/群，先预览，确认后再导出发送。</div>
 <div class="warn">发送 = 在本机生成 JSON + 写 send_request.json，等接收方经 Tailscale 来取；图片/视频/文件正文目前是 [图片]/[视频] 占位 + 标题，不含原文件字节。</div></div>
 <div class="card"><b>自动导出列表</b>（每小时自动导新增，改完立即生效，下次定时跑就按新名单）<div id="autoList" style="margin-top:8px">加载中…</div></div>
+<div class="card"><b>发送历史</b>（每个聊天已经发了从哪天到哪天）<div id="histList" style="margin-top:8px">加载中…</div></div>
 <div class="card">
 <input type="search" id="q" placeholder="搜名字 / 备注 / 群名…">
 <div style="margin:10px 0"><label><input type="radio" name="mode" value="new" checked> 新增（上次导完之后的新消息）</label>
@@ -280,7 +285,8 @@ let sessions=[];
 let autoSet=new Set();
 async function loadAuto(){ try{ const r=await fetch('/api/auto_peers'); const j=await r.json(); autoSet=new Set(j.auto_peers||[]); const el=document.getElementById('autoList'); const d=j.details||[]; el.innerHTML=d.length?d.map(x=>`<span style="display:inline-block;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:12px;padding:2px 8px;margin:2px">${x.name} ${x.is_group?'(群)':''} <a href="#" data-rm="${x.username}" style="color:#b00;text-decoration:none">×</a></span>`).join(''):'还没加，点下面每行右边的“＋ 自动”就能加'; el.querySelectorAll('[data-rm]').forEach(a=>a.onclick=async(e)=>{e.preventDefault(); await toggleAuto(a.getAttribute('data-rm'));}); }catch(e){ document.getElementById('autoList').textContent='加载失败'; } }
 async function toggleAuto(u){ const cur=[...autoSet]; const i=cur.indexOf(u); if(i>=0) cur.splice(i,1); else cur.push(u); const r=await fetch('/api/auto_peers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:cur})}); const j=await r.json(); autoSet=new Set(j.auto_peers||cur); await loadAuto(); render(document.getElementById('q').value); }
-async function load(){ const r=await fetch('/api/sessions'); const j=await r.json(); sessions=j.sessions||[]; await loadAuto(); render(''); }
+async function loadHist(){ try{ const r=await fetch('/api/history'); const j=await r.json(); const el=document.getElementById('histList'); const h=j.history||[]; el.innerHTML=h.length?h.map(x=>`<div class="row"><span class="nm">${x.name} ${x.is_group?'(群)':''}</span><span class="meta">${x.first_date||''} → ${x.last_date||''} · 最后发 ${x.last_export_str||''}</span></div>`).join(''):'还没发过，勾选上面的人、导出发送后这里就会显示'; }catch(e){ document.getElementById('histList').textContent='加载失败'; } }
+async function load(){ const r=await fetch('/api/sessions'); const j=await r.json(); sessions=j.sessions||[]; await loadAuto(); await loadHist(); render(''); }
 function render(k){ const el=document.getElementById('list'); k=(k||'').toLowerCase();
  const f=sessions.filter(s=>!k||s.name.toLowerCase().includes(k)||s.username.toLowerCase().includes(k));
  el.innerHTML=f.slice(0,200).map(s=>{ const inAuto=autoSet.has(s.username); return `<div class="row"><label style="flex:1;display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="pick" value="${s.username}"><span class="nm">${s.name} ${s.is_group?'(群)':''}</span><span class="meta">${s.last_time||''}</span></label><button style="padding:4px 10px;font-size:13px;margin:0;background:${inAuto?'#e0e0e0;color:#333':'#07c160'}" data-auto="${s.username}">${inAuto?'✓ 自动':'＋ 自动'}</button></div>`; }).join('')||'没找到';
@@ -300,10 +306,10 @@ document.getElementById('btnPrev').onclick=async()=>{ const p=picks(); if(!p.len
 document.getElementById('btnExp').onclick=async()=>{ const p=picks(); if(!p.length) return alert('先勾选');
  document.getElementById('status').textContent='导出中…';
  const r=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:p,mode:mode()})});
- const j=await r.json(); document.getElementById('status').textContent='已导出：'+JSON.stringify(j.results||j); };
+ const j=await r.json(); document.getElementById('status').textContent='已导出：'+JSON.stringify(j.results||j); await loadHist(); };
 document.getElementById('btnSend').onclick=async()=>{ const p=picks(); if(!p.length) return alert('先勾选');
  const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:p,mode:mode()})});
- const j=await r.json(); document.getElementById('status').textContent='已写 send_request.json：'+JSON.stringify(j); };
+ const j=await r.json(); document.getElementById('status').textContent='已写 send_request.json：'+JSON.stringify(j); await loadHist(); };
 load();
 </script></div></body></html>"""
 
@@ -391,6 +397,37 @@ class Handler(BaseHTTPRequestHandler):
                 nm = name_map.get(u) or contact_info.get(u, u)
                 details.append({"username": u, "name": nm, "is_group": bool(group_map.get(u, False))})
             self._send_json({"auto_peers": peers, "details": details})
+            return
+        if parsed.path == "/api/history":
+            wm = load_watermark()
+            try:
+                sessions, contact_info = list_sessions()
+                name_map = {s["username"]: s["name"] for s in sessions}
+                group_map = {s["username"]: s["is_group"] for s in sessions}
+            except Exception:
+                name_map = {}
+                group_map = {}
+                contact_info = {}
+            items = []
+            for u, v in wm.items():
+                first_ts = int(v.get("first_time") or v.get("last_time") or 0)
+                last_ts = int(v.get("last_time") or 0)
+                last_exp = int(v.get("last_export") or 0)
+                nm = name_map.get(u) or contact_info.get(u, u)
+                items.append({
+                    "username": u,
+                    "name": nm,
+                    "is_group": bool(group_map.get(u, False)),
+                    "first_time": first_ts,
+                    "first_date": datetime.fromtimestamp(first_ts).strftime("%Y-%m-%d") if first_ts else "",
+                    "last_time": last_ts,
+                    "last_date": datetime.fromtimestamp(last_ts).strftime("%Y-%m-%d") if last_ts else "",
+                    "last_export": last_exp,
+                    "last_export_str": datetime.fromtimestamp(last_exp).strftime("%Y-%m-%d %H:%M") if last_exp else "",
+                    "count": int(v.get("count", 0)),
+                })
+            items.sort(key=lambda x: x["last_time"], reverse=True)
+            self._send_json({"count": len(items), "history": items})
             return
         if parsed.path == "/api/preview":
             qs = urllib.parse.parse_qs(parsed.query)
