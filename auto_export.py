@@ -28,6 +28,14 @@ import sys
 import time
 from datetime import datetime
 
+# Windows 控制台默认是 GBK，名字里带 ❤️ 这类表情会让 print 直接炸掉。
+# 先把 stdout/stderr 改成 UTF-8，改不成就算了，log() 里还有一层兜底。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
@@ -36,7 +44,10 @@ LOG_PATH = os.path.join(HERE, "auto_export.log")
 
 def log(msg):
     line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
-    print(line, flush=True)
+    try:
+        print(line, flush=True)
+    except Exception:
+        pass
     try:
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(line + "\n")
