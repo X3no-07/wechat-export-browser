@@ -13,6 +13,18 @@
 - 发送历史：页面上有“发送历史”，每个聊天都能看到已经发了从哪天到哪天、最后一次是什么时候发的
 - 置顶：列表按最后消息时间排，全部 423 个会话都显示；微信里的置顶这个库里没有标记，点每行右边的“📌 置顶”就能让它排在最前面，存在 config.json 的 pinned_peers 里
 - 折叠：发送历史默认是折起来的，点“展开”再看；会话列表可以点右上角“收起”折起来，点“展开”再打开
+- 定时发送：`wx_scheduled_send.py` 可以在指定时间自动给一个人发消息，读同目录的 `wx_send_chat.txt`（发给谁）、`wx_send_text.txt`（发什么）、`wx_send_mode.txt`（`single_only` 只发单聊，标题带 `(` 或 `|` 就拒发）；参数文件先查编码，乱码直接拒发不碰微信；发完验历史和输入框，确认发出去了才报成功。`wx_speed_send.py` 是手动触发的同款
+
+## 定时发送怎么用
+
+1. 把 `wx_scheduled_send.py` 和 `pc_helper` 模块放同一目录（`pc_helper` 提供 `_dpi`、`_wx_capture`、`_wx_click`、`_wx_paste`、`OUT_DIR`，本库不含它）
+2. 在同目录写三个参数文件，都是 UTF-8：
+   - `wx_send_chat.txt`：发给谁，比如好友名字
+   - `wx_send_text.txt`：发什么，比如你好
+   - `wx_send_mode.txt`：`single_only`（默认，只发单聊）或 `allow_group`（测试用，允许群）
+3. 用 Windows 任务计划程序在指定时间跑它，或手动跑一次试试
+4. 测试时在同目录放一个空文件 `wx_send_dryrun.txt`，脚本只找人、开聊天、验标题，不粘贴、不发送
+5. 结果写 `out\wx_scheduled_send.json`，截图 `sched_*.png`，发完会验历史和输入框
 
 ## 不能干什么
 
@@ -62,6 +74,8 @@
 - `auto_export.py`：定时自动导出，只导新增
 - `make_task_auto.ps1`：定时任务模板（每小时跑一次）
 - `config.example.json`：配置模板，复制成 `config.json` 再填
+- `wx_scheduled_send.py`：定时发送，在指定时间自动给一个人发消息（需 `pc_helper`，本库不含）
+- `wx_speed_send.py`：手动触发发送，和定时版同款（需 `pc_helper`，本库不含）
 
 ## 许可证
 
