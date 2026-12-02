@@ -293,8 +293,8 @@ INDEX_HTML = """<!DOCTYPE html>
 /* Apple 设计（WWDC《Designing Fluid Interfaces》）：系统字体、紧字距大标题、
    毛玻璃材质、按下即反馈、弹簧动效、减弱动效与深色模式。功能与接口一字未动。 */
 :root{
-  --bg:#f5f5f7; --bg-translucent:rgba(245,245,247,.8);
-  --card:rgba(255,255,255,.72); --card-solid:#fff;
+  --bg:#f5f5f7; --bg-translucent:rgba(245,245,247,.45);
+  --card:rgba(255,255,255,.42); --card-solid:#fff;
   --text:#1d1d1f; --muted:#86868b; --hairline:rgba(0,0,0,.08);
   --accent:#07c160; --sec:#576b95;
   --field:rgba(0,0,0,.05); --bubble-peer:#fff; --bubble-me:#95ec69;
@@ -303,8 +303,8 @@ INDEX_HTML = """<!DOCTYPE html>
 }
 @media (prefers-color-scheme: dark){
   :root{
-    --bg:#000; --bg-translucent:rgba(0,0,0,.72);
-    --card:rgba(28,28,30,.72); --card-solid:#1c1c1e;
+    --bg:#000; --bg-translucent:rgba(0,0,0,.45);
+    --card:rgba(28,28,30,.42); --card-solid:#1c1c1e;
     --text:#f5f5f7; --muted:#98989d; --hairline:rgba(255,255,255,.12);
     --field:rgba(255,255,255,.1); --bubble-peer:#2c2c2e;
     --shadow:0 8px 24px rgba(0,0,0,.4);
@@ -315,11 +315,22 @@ INDEX_HTML = """<!DOCTYPE html>
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+/* 液态玻璃要折射的东西：页面底下慢慢漂的彩色光晕（深色下是暗色光晕） */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:
+    radial-gradient(480px 360px at 12% 8%, rgba(7,193,96,.20), transparent 70%),
+    radial-gradient(520px 420px at 88% 18%, rgba(87,107,149,.22), transparent 70%),
+    radial-gradient(560px 460px at 70% 88%, rgba(64,156,255,.16), transparent 70%),
+    radial-gradient(420px 340px at 25% 78%, rgba(255,196,0,.12), transparent 70%);
+  animation:drift 36s ease-in-out infinite alternate}
+@keyframes drift{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(3%,-2%,0) scale(1.06)}}
 .wrap{max-width:860px;margin:0 auto;padding:20px 16px 48px}
-header{position:sticky;top:0;z-index:10;margin:-20px -16px 0;padding:20px 16px 12px;background:var(--bg-translucent);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%)}
+header{position:sticky;top:0;z-index:10;margin:-20px -16px 0;padding:20px 16px 12px;background:var(--bg-translucent)}
 h1{font-size:28px;line-height:1.05;letter-spacing:-.02em;font-weight:700;margin:0}
 .sub{color:var(--muted);font-size:13px;margin-top:4px}
-.card{background:var(--card);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid var(--hairline);border-radius:16px;padding:16px;margin:14px 0;box-shadow:var(--shadow)}
+.card{background:var(--card);border:1px solid var(--hairline);border-radius:16px;padding:16px;margin:14px 0}
+/* 液态玻璃（hyalite）：Chromium 里是真折射 + 边缘亮光，其他浏览器退回毛玻璃 */
+.glass{backdrop-filter:var(--hyalite, blur(20px) saturate(180%));-webkit-backdrop-filter:var(--hyalite, blur(20px) saturate(180%));box-shadow:var(--hyalite-edge, 0 8px 24px rgba(0,0,0,.08))}
 .card h2{font-size:17px;line-height:1.25;letter-spacing:-.01em;font-weight:600;margin:0}
 .card-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .hint{color:var(--muted);font-size:13px;line-height:1.5}
@@ -364,6 +375,7 @@ button{font:inherit;cursor:pointer;border:0}
 @keyframes fadeUp{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{transition:none!important;animation:none!important}
+  body::before{animation:none}
 }
 @media (prefers-reduced-transparency: reduce){
   .card,header{background:var(--card-solid);backdrop-filter:none;-webkit-backdrop-filter:none}
@@ -372,19 +384,19 @@ button{font:inherit;cursor:pointer;border:0}
   .card{border:1px solid var(--text)}
 }
 </style></head><body><div class="wrap">
-<header><h1>微信一键导出</h1><div class="sub">只在你电脑上跑 · 不上公网</div></header>
-<div class="card"><div>密码已验证。本页只读已解密的库，不碰密钥文件。选好人/群，先预览，确认后再导出发送。</div>
+<header class="glass"><h1>微信一键导出</h1><div class="sub">只在你电脑上跑 · 不上公网</div></header>
+<div class="card glass"><div>密码已验证。本页只读已解密的库，不碰密钥文件。选好人/群，先预览，确认后再导出发送。</div>
 <div class="warn" style="margin-top:6px">发送 = 在本机生成 JSON + 写 send_request.json，等接收方经 Tailscale 来取；图片/视频/文件正文目前是 [图片]/[视频] 占位 + 标题，不含原文件字节。</div></div>
-<div class="card"><div class="card-head"><h2>自动导出列表</h2></div><div class="hint">每小时自动导新增，改完立即生效，下次定时跑就按新名单</div><div id="autoList" style="margin-top:10px">加载中…</div></div>
-<div class="card"><div class="card-head"><h2>发送历史</h2><button id="btnHistFold" class="fold-btn">展开</button></div><div class="hint">每个聊天已经发了从哪天到哪天</div><div id="histList" style="margin-top:8px;display:none">加载中…</div></div>
-<div class="card"><div class="card-head"><h2>会话列表</h2><button id="btnListFold" class="fold-btn">收起</button></div>
+<div class="card glass"><div class="card-head"><h2>自动导出列表</h2></div><div class="hint">每小时自动导新增，改完立即生效，下次定时跑就按新名单</div><div id="autoList" style="margin-top:10px">加载中…</div></div>
+<div class="card glass"><div class="card-head"><h2>发送历史</h2><button id="btnHistFold" class="fold-btn">展开</button></div><div class="hint">每个聊天已经发了从哪天到哪天</div><div id="histList" style="margin-top:8px;display:none">加载中…</div></div>
+<div class="card glass"><div class="card-head"><h2>会话列表</h2><button id="btnListFold" class="fold-btn">收起</button></div>
 <div id="listWrap">
 <input type="search" id="q" placeholder="搜名字 / 备注 / 群名…" style="margin-top:12px">
 <div style="margin:12px 0"><span class="seg"><label><input type="radio" name="mode" value="new" checked><span>新增</span></label><label><input type="radio" name="mode" value="all"><span>全部</span></label></span><span class="hint" style="margin-left:8px">新增 = 上次导完之后的新消息</span></div>
 <div class="hint">📌 置顶：微信里的置顶这个库里没有标记，点每行右边的“📌 置顶”就能让它排在最前面。列表现在全部显示（原来只显示前 200 个，排后面的根本看不到）。</div>
 <div id="list">加载中…</div>
 </div></div>
-<div class="card"><button id="btnPrev" class="btn">预览选中</button><button id="btnExp" class="btn sec">导出选中 JSON</button><button id="btnSend" class="btn">发送</button>
+<div class="card glass"><button id="btnPrev" class="btn">预览选中</button><button id="btnExp" class="btn sec">导出选中 JSON</button><button id="btnSend" class="btn">发送</button>
 <div id="status"></div><div id="preview" style="margin-top:10px"></div></div>
 <script>
 let sessions=[];
@@ -423,7 +435,15 @@ document.getElementById('btnSend').onclick=async()=>{ const p=picks(); if(!p.len
  const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:p,mode:mode()})});
  const j=await r.json(); document.getElementById('status').textContent='已写 send_request.json：'+JSON.stringify(j); await loadHist(); };
 load();
-</script></div></body></html>"""
+</script>
+<script src="/hyalite.js"></script>
+<script>
+// 液态玻璃：只在 Chromium 里是真折射，其他浏览器走 CSS 的毛玻璃兜底。
+if (window.Hyalite && Hyalite.supported()) {
+  Hyalite.watch(document.body, '.glass', { bevel: 28, thickness: 48, materialize: 220 });
+}
+</script>
+</div></body></html>"""
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -486,6 +506,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/login")
             self.end_headers()
+            return
+        if parsed.path == "/hyalite.js":
+            # 液态玻璃引擎（hyalite v0.5.0，MIT，VII-Cae/hyalite--liquid-glass）：
+            # 只服务同目录的 hyalite.js 这一个文件，不提供其他文件下载。
+            p = os.path.join(HERE, "hyalite.js")
+            if not os.path.exists(p):
+                self._send_json({"error": "hyalite.js missing"}, 404)
+                return
+            with open(p, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
             return
         if parsed.path == "/":
             self._send_html(INDEX_HTML)

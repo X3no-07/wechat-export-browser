@@ -13,6 +13,7 @@
 - 发送历史：页面上有“发送历史”，每个聊天都能看到已经发了从哪天到哪天、最后一次是什么时候发的
 - 置顶：列表按最后消息时间排，全部 423 个会话都显示；微信里的置顶这个库里没有标记，点每行右边的“📌 置顶”就能让它排在最前面，存在 config.json 的 pinned_peers 里
 - 折叠：发送历史默认是折起来的，点“展开”再看；会话列表可以点右上角“收起”折起来，点“展开”再打开
+- 界面是液态玻璃：卡片和顶栏用 hyalite（MIT，`hyalite.js`，VII-Cae/hyalite--liquid-glass）在 Chromium 里做真折射，边缘带亮光，底下有慢慢漂的彩色光晕；其他浏览器自动退回毛玻璃，按钮按下立刻缩一下、松开弹簧弹回
 - 定时发送：`wx_scheduled_send.py` 可以在指定时间自动给一个人发消息，读同目录的 `wx_send_chat.txt`（发给谁）、`wx_send_text.txt`（发什么）、`wx_send_mode.txt`（`single_only` 只发单聊，标题带 `(` 或 `|` 就拒发）；参数文件先查编码，乱码直接拒发不碰微信；发完验历史和输入框，确认发出去了才报成功。`wx_speed_send.py` 是手动触发的同款
 
 ## 定时发送怎么用
@@ -70,6 +71,7 @@
 ## 文件
 
 - `wechat_export_server.py`：网页版，预览/导出/发送
+- `hyalite.js`：液态玻璃引擎（MIT，VII-Cae/hyalite--liquid-glass），网页版引用它做真折射
 - `export_mygirl.py`：导出逻辑（读解密库，转 JSON）
 - `auto_export.py`：定时自动导出，只导新增
 - `make_task_auto.ps1`：定时任务模板（每小时跑一次）
