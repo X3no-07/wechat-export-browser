@@ -293,7 +293,7 @@ INDEX_HTML = """<!DOCTYPE html>
 /* Apple 设计（WWDC《Designing Fluid Interfaces》）：系统字体、紧字距大标题、
    毛玻璃材质、按下即反馈、弹簧动效、减弱动效与深色模式。功能与接口一字未动。 */
 :root{
-  --bg:#f5f5f7; --bg-translucent:rgba(245,245,247,.45);
+  --bg:#fff; --bg-translucent:rgba(255,255,255,.45);
   --card:rgba(255,255,255,.42); --card-solid:#fff;
   --text:#1d1d1f; --muted:#86868b; --hairline:rgba(0,0,0,.08);
   --accent:#07c160; --sec:#576b95;
@@ -301,27 +301,17 @@ INDEX_HTML = """<!DOCTYPE html>
   --warn:#b3261e; --shadow:0 8px 24px rgba(0,0,0,.08);
   --spring:cubic-bezier(.22,1,.36,1);
 }
-@media (prefers-color-scheme: dark){
-  :root{
-    --bg:#000; --bg-translucent:rgba(0,0,0,.45);
-    --card:rgba(28,28,30,.42); --card-solid:#1c1c1e;
-    --text:#f5f5f7; --muted:#98989d; --hairline:rgba(255,255,255,.12);
-    --field:rgba(255,255,255,.1); --bubble-peer:#2c2c2e;
-    --shadow:0 8px 24px rgba(0,0,0,.4);
-  }
-  .chip-tag{background:#1d3a24;border-color:#2e5c35;color:#e5f5e9}
-  .mini-btn.pin-on{background:#4a3f10;color:#ffe58a}
-}
+/* 背景用户定为白色（2026-12-02）：强制浅色，不跟随系统深色模式。 */
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-/* 液态玻璃要折射的东西：页面底下慢慢漂的彩色光晕（深色下是暗色光晕） */
+/* 液态玻璃要折射的东西：页面底下慢慢漂的彩色光晕 */
 body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   background:
-    radial-gradient(480px 360px at 12% 8%, rgba(7,193,96,.20), transparent 70%),
-    radial-gradient(520px 420px at 88% 18%, rgba(87,107,149,.22), transparent 70%),
-    radial-gradient(560px 460px at 70% 88%, rgba(64,156,255,.16), transparent 70%),
-    radial-gradient(420px 340px at 25% 78%, rgba(255,196,0,.12), transparent 70%);
+    radial-gradient(480px 360px at 12% 8%, rgba(7,193,96,.28), transparent 70%),
+    radial-gradient(520px 420px at 88% 18%, rgba(87,107,149,.30), transparent 70%),
+    radial-gradient(560px 460px at 70% 88%, rgba(64,156,255,.22), transparent 70%),
+    radial-gradient(420px 340px at 25% 78%, rgba(255,196,0,.16), transparent 70%);
   animation:drift 36s ease-in-out infinite alternate}
 @keyframes drift{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(3%,-2%,0) scale(1.06)}}
 .wrap{max-width:860px;margin:0 auto;padding:20px 16px 48px}
