@@ -290,56 +290,119 @@ INDEX_HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>微信一键导出（本机）</title>
 <style>
-*{box-sizing:border-box} body{margin:0;background:#f2f2f2;font:15px/1.6 -apple-system,"Microsoft YaHei",sans-serif}
-.wrap{max-width:900px;margin:0 auto;padding:16px}
-h1{font-size:18px;margin:8px 0} .card{background:#fff;border-radius:8px;padding:14px;margin:10px 0}
-input[type=search]{width:100%;padding:9px 10px;border:1px solid #ccc;border-radius:6px;font-size:15px}
-label.row{display:flex;gap:8px;align-items:center;padding:7px 4px;border-bottom:1px solid #eee;cursor:pointer}
-label.row:hover{background:#f7f7f7} .row{display:flex;gap:8px;align-items:center;padding:7px 4px;border-bottom:1px solid #eee}
-.row:hover{background:#f7f7f7} .nm{flex:1} .meta{color:#888;font-size:12px}
-button{padding:10px 16px;border:0;border-radius:6px;background:#07c160;color:#fff;font-size:15px;cursor:pointer;margin-right:8px}
-button.sec{background:#576b95} button:disabled{opacity:.5}
-#preview{background:#fafafa;border:1px solid #eee;border-radius:6px;padding:10px;max-height:400px;overflow:auto}
-.phead{font-weight:bold;margin-bottom:8px}
-.msg{max-width:85%;margin:8px 0;padding:8px 10px;border-radius:8px;clear:both}
-.msg.peer{float:left;background:#fff;border:1px solid #e5e5e5}
-.msg.me{float:right;background:#95ec69;text-align:left}
+/* Apple 设计（WWDC《Designing Fluid Interfaces》）：系统字体、紧字距大标题、
+   毛玻璃材质、按下即反馈、弹簧动效、减弱动效与深色模式。功能与接口一字未动。 */
+:root{
+  --bg:#f5f5f7; --bg-translucent:rgba(245,245,247,.8);
+  --card:rgba(255,255,255,.72); --card-solid:#fff;
+  --text:#1d1d1f; --muted:#86868b; --hairline:rgba(0,0,0,.08);
+  --accent:#07c160; --sec:#576b95;
+  --field:rgba(0,0,0,.05); --bubble-peer:#fff; --bubble-me:#95ec69;
+  --warn:#b3261e; --shadow:0 8px 24px rgba(0,0,0,.08);
+  --spring:cubic-bezier(.22,1,.36,1);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#000; --bg-translucent:rgba(0,0,0,.72);
+    --card:rgba(28,28,30,.72); --card-solid:#1c1c1e;
+    --text:#f5f5f7; --muted:#98989d; --hairline:rgba(255,255,255,.12);
+    --field:rgba(255,255,255,.1); --bubble-peer:#2c2c2e;
+    --shadow:0 8px 24px rgba(0,0,0,.4);
+  }
+  .chip-tag{background:#1d3a24;border-color:#2e5c35;color:#e5f5e9}
+  .mini-btn.pin-on{background:#4a3f10;color:#ffe58a}
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:860px;margin:0 auto;padding:20px 16px 48px}
+header{position:sticky;top:0;z-index:10;margin:-20px -16px 0;padding:20px 16px 12px;background:var(--bg-translucent);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%)}
+h1{font-size:28px;line-height:1.05;letter-spacing:-.02em;font-weight:700;margin:0}
+.sub{color:var(--muted);font-size:13px;margin-top:4px}
+.card{background:var(--card);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid var(--hairline);border-radius:16px;padding:16px;margin:14px 0;box-shadow:var(--shadow)}
+.card h2{font-size:17px;line-height:1.25;letter-spacing:-.01em;font-weight:600;margin:0}
+.card-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.hint{color:var(--muted);font-size:13px;line-height:1.5}
+.warn{color:var(--warn);font-size:13px;line-height:1.5}
+input[type=search]{width:100%;padding:10px 12px;border:0;border-radius:10px;background:var(--field);color:var(--text);font-size:15px;outline:none}
+input[type=search]:focus{box-shadow:0 0 0 2px var(--accent)}
+input[type=checkbox]{accent-color:var(--accent)}
+.row{display:flex;gap:8px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--hairline)}
+.row:last-child{border-bottom:0}
+.row:hover{background:rgba(128,128,128,.08)}
+label.row{cursor:pointer}
+.nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta{color:var(--muted);font-size:12px;white-space:nowrap}
+button{font:inherit;cursor:pointer;border:0}
+.btn{padding:12px 20px;margin:0 8px 8px 0;border-radius:12px;background:var(--accent);color:#fff;font-size:15px;font-weight:600;transition:transform 100ms ease-out,background 150ms ease-out}
+.btn.sec{background:var(--sec)}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.5}
+.mini-btn{padding:6px 12px;font-size:13px;border-radius:999px;background:var(--field);color:var(--text);transition:transform 100ms ease-out}
+.mini-btn:active{transform:scale(.95)}
+.mini-btn.on{background:var(--accent);color:#fff}
+.mini-btn.pin-on{background:#fff3cd;color:#856404}
+.fold-btn{padding:6px 12px;font-size:13px;border-radius:999px;background:var(--field);color:var(--text);transition:transform 100ms ease-out}
+.fold-btn:active{transform:scale(.95)}
+.chip-tag{display:inline-block;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:999px;padding:4px 10px;margin:2px;font-size:13px;color:#1d1d1f}
+.chip-tag a{color:#b3261e;text-decoration:none;margin-left:4px}
+.seg{display:inline-flex;background:var(--field);border-radius:10px;padding:2px;gap:2px}
+.seg label{margin:0}
+.seg span{display:block;padding:6px 14px;border-radius:8px;font-size:14px;cursor:pointer;transition:transform 100ms ease-out}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg input:checked+span{background:var(--card-solid);box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:600}
+.seg span:active{transform:scale(.96)}
+#preview{background:var(--field);border-radius:12px;padding:12px;max-height:420px;overflow:auto}
+.phead{font-weight:600;margin-bottom:8px;font-size:14px}
+.msg{max-width:85%;margin:8px 0;padding:8px 12px;border-radius:14px;clear:both}
+.msg.peer{float:left;background:var(--bubble-peer);border:1px solid var(--hairline)}
+.msg.me{float:right;background:var(--bubble-me);color:#1d1d1f}
 .msg .meta{color:#888;font-size:12px;margin-bottom:2px}
 .msg .body{white-space:pre-wrap;word-break:break-word}
-.warn{color:#b00;font-size:13px}
+#status{margin-top:12px;font-size:14px}
+.fade-in{animation:fadeUp .35s var(--spring)}
+@keyframes fadeUp{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{transition:none!important;animation:none!important}
+}
+@media (prefers-reduced-transparency: reduce){
+  .card,header{background:var(--card-solid);backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media (prefers-contrast: more){
+  .card{border:1px solid var(--text)}
+}
 </style></head><body><div class="wrap">
-<h1>微信一键导出（只在你电脑上跑）</h1>
+<header><h1>微信一键导出</h1><div class="sub">只在你电脑上跑 · 不上公网</div></header>
 <div class="card"><div>密码已验证。本页只读已解密的库，不碰密钥文件。选好人/群，先预览，确认后再导出发送。</div>
-<div class="warn">发送 = 在本机生成 JSON + 写 send_request.json，等接收方经 Tailscale 来取；图片/视频/文件正文目前是 [图片]/[视频] 占位 + 标题，不含原文件字节。</div></div>
-<div class="card"><b>自动导出列表</b>（每小时自动导新增，改完立即生效，下次定时跑就按新名单）<div id="autoList" style="margin-top:8px">加载中…</div></div>
-<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><span><b>发送历史</b>（每个聊天已经发了从哪天到哪天）</span><button id="btnHistFold" style="padding:4px 10px;font-size:13px;margin:0;background:#f0f0f0;color:#333">展开</button></div><div id="histList" style="margin-top:8px;display:none">加载中…</div></div>
-<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><b>会话列表</b><button id="btnListFold" style="padding:4px 10px;font-size:13px;margin:0;background:#f0f0f0;color:#333">收起</button></div>
+<div class="warn" style="margin-top:6px">发送 = 在本机生成 JSON + 写 send_request.json，等接收方经 Tailscale 来取；图片/视频/文件正文目前是 [图片]/[视频] 占位 + 标题，不含原文件字节。</div></div>
+<div class="card"><div class="card-head"><h2>自动导出列表</h2></div><div class="hint">每小时自动导新增，改完立即生效，下次定时跑就按新名单</div><div id="autoList" style="margin-top:10px">加载中…</div></div>
+<div class="card"><div class="card-head"><h2>发送历史</h2><button id="btnHistFold" class="fold-btn">展开</button></div><div class="hint">每个聊天已经发了从哪天到哪天</div><div id="histList" style="margin-top:8px;display:none">加载中…</div></div>
+<div class="card"><div class="card-head"><h2>会话列表</h2><button id="btnListFold" class="fold-btn">收起</button></div>
 <div id="listWrap">
-<input type="search" id="q" placeholder="搜名字 / 备注 / 群名…" style="margin-top:8px">
-<div style="margin:10px 0"><label><input type="radio" name="mode" value="new" checked> 新增（上次导完之后的新消息）</label>
-<label style="margin-left:12px"><input type="radio" name="mode" value="all"> 全部</label></div>
-<div style="color:#666;font-size:13px">📌 置顶：微信里的置顶这个库里没有标记，点每行右边的“📌 置顶”就能让它排在最前面。列表现在全部显示（原来只显示前 200 个，排后面的根本看不到）。</div>
+<input type="search" id="q" placeholder="搜名字 / 备注 / 群名…" style="margin-top:12px">
+<div style="margin:12px 0"><span class="seg"><label><input type="radio" name="mode" value="new" checked><span>新增</span></label><label><input type="radio" name="mode" value="all"><span>全部</span></label></span><span class="hint" style="margin-left:8px">新增 = 上次导完之后的新消息</span></div>
+<div class="hint">📌 置顶：微信里的置顶这个库里没有标记，点每行右边的“📌 置顶”就能让它排在最前面。列表现在全部显示（原来只显示前 200 个，排后面的根本看不到）。</div>
 <div id="list">加载中…</div>
 </div></div>
-<div class="card"><button id="btnPrev">预览选中</button><button id="btnExp" class="sec">导出选中 JSON</button><button id="btnSend">发送</button>
-<div id="status" style="margin-top:10px;color:#333"></div><div id="preview"></div></div>
+<div class="card"><button id="btnPrev" class="btn">预览选中</button><button id="btnExp" class="btn sec">导出选中 JSON</button><button id="btnSend" class="btn">发送</button>
+<div id="status"></div><div id="preview" style="margin-top:10px"></div></div>
 <script>
 let sessions=[];
 let autoSet=new Set();
 let pinSet=new Set();
 async function loadPins(){ try{ const r=await fetch('/api/pinned'); const j=await r.json(); pinSet=new Set(j.pinned_peers||[]); }catch(e){} }
 async function togglePin(u){ const cur=[...pinSet]; const i=cur.indexOf(u); if(i>=0) cur.splice(i,1); else cur.push(u); const r=await fetch('/api/pinned',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:cur})}); const j=await r.json(); pinSet=new Set(j.pinned_peers||cur); await load(); render(document.getElementById('q').value); }
-async function loadAuto(){ try{ const r=await fetch('/api/auto_peers'); const j=await r.json(); autoSet=new Set(j.auto_peers||[]); const el=document.getElementById('autoList'); const d=j.details||[]; el.innerHTML=d.length?d.map(x=>`<span style="display:inline-block;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:12px;padding:2px 8px;margin:2px">${x.name} ${x.is_group?'(群)':''} <a href="#" data-rm="${x.username}" style="color:#b00;text-decoration:none">×</a></span>`).join(''):'还没加，点下面每行右边的“＋ 自动”就能加'; el.querySelectorAll('[data-rm]').forEach(a=>a.onclick=async(e)=>{e.preventDefault(); await toggleAuto(a.getAttribute('data-rm'));}); }catch(e){ document.getElementById('autoList').textContent='加载失败'; } }
+async function loadAuto(){ try{ const r=await fetch('/api/auto_peers'); const j=await r.json(); autoSet=new Set(j.auto_peers||[]); const el=document.getElementById('autoList'); const d=j.details||[]; el.innerHTML=d.length?d.map(x=>`<span class="chip-tag">${x.name} ${x.is_group?'(群)':''} <a href="#" data-rm="${x.username}">×</a></span>`).join(''):'还没加，点下面每行右边的“＋ 自动”就能加'; el.querySelectorAll('[data-rm]').forEach(a=>a.onclick=async(e)=>{e.preventDefault(); await toggleAuto(a.getAttribute('data-rm'));}); }catch(e){ document.getElementById('autoList').textContent='加载失败'; } }
 async function toggleAuto(u){ const cur=[...autoSet]; const i=cur.indexOf(u); if(i>=0) cur.splice(i,1); else cur.push(u); const r=await fetch('/api/auto_peers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peers:cur})}); const j=await r.json(); autoSet=new Set(j.auto_peers||cur); await loadAuto(); render(document.getElementById('q').value); }
 async function loadHist(){ try{ const r=await fetch('/api/history'); const j=await r.json(); const el=document.getElementById('histList'); const h=j.history||[]; el.innerHTML=h.length?h.map(x=>`<div class="row"><span class="nm">${x.name} ${x.is_group?'(群)':''}</span><span class="meta">${x.first_date||''} → ${x.last_date||''} · 最后发 ${x.last_export_str||''}</span></div>`).join(''):'还没发过，勾选上面的人、导出发送后这里就会显示'; }catch(e){ document.getElementById('histList').textContent='加载失败'; } }
 async function load(){ const r=await fetch('/api/sessions'); const j=await r.json(); sessions=j.sessions||[]; await loadAuto(); await loadPins(); await loadHist(); render(''); }
 function render(k){ const el=document.getElementById('list'); k=(k||'').toLowerCase();
  const f=sessions.filter(s=>!k||s.name.toLowerCase().includes(k)||s.username.toLowerCase().includes(k));
- el.innerHTML=f.map(s=>{ const inAuto=autoSet.has(s.username); const inPin=pinSet.has(s.username); return `<div class="row"><label style="flex:1;display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="pick" value="${s.username}"><span class="nm">${inPin?'📌 ':''}${s.name} ${s.is_group?'(群)':''}</span><span class="meta">${s.last_time||''}</span></label><button style="padding:4px 10px;font-size:13px;margin:0;background:${inPin?'#fff3cd;color:#856404':'#f0f0f0;color:#333'}" data-pin="${s.username}">${inPin?'📌 已置顶':'📌 置顶'}</button><button style="padding:4px 10px;font-size:13px;margin:0;background:${inAuto?'#e0e0e0;color:#333':'#07c160'}" data-auto="${s.username}">${inAuto?'✓ 自动':'＋ 自动'}</button></div>`; }).join('')||'没找到';
+ el.innerHTML=f.map(s=>{ const inAuto=autoSet.has(s.username); const inPin=pinSet.has(s.username); return `<div class="row"><label style="flex:1;display:flex;gap:8px;align-items:center;cursor:pointer;min-width:0"><input type="checkbox" class="pick" value="${s.username}"><span class="nm">${inPin?'📌 ':''}${s.name} ${s.is_group?'(群)':''}</span><span class="meta">${s.last_time||''}</span></label><button class="mini-btn${inPin?' pin-on':''}" data-pin="${s.username}">${inPin?'📌 已置顶':'📌 置顶'}</button><button class="mini-btn${inAuto?'':' on'}" data-auto="${s.username}">${inAuto?'✓ 自动':'＋ 自动'}</button></div>`; }).join('')||'没找到';
  el.querySelectorAll('[data-auto]').forEach(b=>b.onclick=async()=>{ await toggleAuto(b.getAttribute('data-auto')); });
  el.querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{ await togglePin(b.getAttribute('data-pin')); }); }
-document.getElementById('btnHistFold').onclick=()=>{ const el=document.getElementById('histList'); const btn=document.getElementById('btnHistFold'); const hidden=el.style.display==='none'; el.style.display=hidden?'block':'none'; btn.textContent=hidden?'收起':'展开'; };
-document.getElementById('btnListFold').onclick=()=>{ const el=document.getElementById('listWrap'); const btn=document.getElementById('btnListFold'); const hidden=el.style.display==='none'; el.style.display=hidden?'block':'none'; btn.textContent=hidden?'收起':'展开'; };
+document.getElementById('btnHistFold').onclick=()=>{ const el=document.getElementById('histList'); const btn=document.getElementById('btnHistFold'); const hidden=el.style.display==='none'; el.style.display=hidden?'block':'none'; if(hidden){ el.classList.remove('fade-in'); void el.offsetWidth; el.classList.add('fade-in'); } btn.textContent=hidden?'收起':'展开'; };
+document.getElementById('btnListFold').onclick=()=>{ const el=document.getElementById('listWrap'); const btn=document.getElementById('btnListFold'); const hidden=el.style.display==='none'; el.style.display=hidden?'block':'none'; if(hidden){ el.classList.remove('fade-in'); void el.offsetWidth; el.classList.add('fade-in'); } btn.textContent=hidden?'收起':'展开'; };
 document.getElementById('q').addEventListener('input',e=>render(e.target.value));
 function picks(){return [...document.querySelectorAll('.pick:checked')].map(x=>x.value);}
 function mode(){return document.querySelector('input[name=mode]:checked').value;}
